@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Teleprompter</title>
+<meta name="claude:search" content="Teleprompter em português: o texto do roteiro rola na tela enquanto a câmera grava o vídeo sem o texto. Vários roteiros salvos, pausas marcadas no texto, gravação vertical 9:16, seguir a voz, e ajuste de fonte, cores e velocidade.">
+<style>
+:root{--bg:#0b0b0f;--panel:#16161d;--line:#2a2a36;--fg:#f4f4f6;--mut:#9a9aae;--acc:#ff4d5e;--ok:#3ddc97}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+button,select,input[type=text]{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 13px;cursor:pointer}
+button:hover{border-color:#44445a}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button.rec.on{background:var(--acc);border-color:var(--acc)}
+select,input[type=text]{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.hidden{display:none!important}
+
+/* editor */
+#editor{position:fixed;inset:0;display:flex;flex-direction:column;gap:10px;padding:max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom));max-width:860px;margin:auto}
+#editor h1{font-size:21px}
+#editor .hint{color:var(--mut);font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grow{flex:1;min-width:0}
+#script{flex:1;min-height:0;width:100%;resize:none;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:14px;font:18px/1.5 system-ui,sans-serif}
+
+/* stage */
+#stage{position:fixed;inset:0;background:var(--stagebg,#000);overflow:hidden}
+#camwrap{position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);width:100%;overflow:hidden}
+#camwrap.vert{width:auto;aspect-ratio:9/16;max-width:100%;outline:2px dashed rgba(255,255,255,.35)}
+#cam{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);opacity:var(--camop,.35)}
+#cam.back{transform:none}
+#view{position:absolute;inset:0;overflow:hidden;
+  -webkit-mask-image:linear-gradient(transparent 0,#000 12%,#000 88%,transparent 100%);mask-image:linear-gradient(transparent 0,#000 12%,#000 88%,transparent 100%)}
+#text{position:absolute;left:0;right:0;top:0;padding:0 var(--side,8%);white-space:pre-wrap;word-wrap:break-word;text-shadow:0 2px 8px rgba(0,0,0,.9);will-change:transform;color:var(--tcolor,#fff);font-family:var(--font);font-weight:var(--weight,700);line-height:var(--lh,1.45);text-align:var(--align,left)}
+#text .pause{display:inline-block;font:600 .38em system-ui,sans-serif;color:#ffd27a;border:1px dashed #ffd27a;border-radius:99px;padding:.1em .8em;text-shadow:none;vertical-align:middle;opacity:.8}
+#text .pause.now{background:#ffd27a;color:#000;opacity:1}
+#line{position:absolute;left:0;right:0;top:38%;height:0;border-top:2px solid rgba(255,77,94,.6);pointer-events:none}
+#line::before{content:"▶";position:absolute;left:6px;top:-12px;color:var(--acc);font-size:16px}
+#progress{position:absolute;left:0;top:0;height:4px;background:var(--acc);width:0}
+#count{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:30vmin;font-weight:800;text-shadow:0 4px 30px #000;pointer-events:none}
+#recbadge{position:absolute;top:max(12px,env(safe-area-inset-top));right:14px;background:rgba(0,0,0,.6);padding:6px 12px;border-radius:99px;font-variant-numeric:tabular-nums;display:flex;gap:8px;align-items:center}
+#recbadge i{width:10px;height:10px;border-radius:50%;background:var(--acc);animation:b 1s infinite}
+@keyframes b{50%{opacity:.2}}
+#msg{position:absolute;top:max(12px,env(safe-area-inset-top));left:14px;right:150px;background:rgba(0,0,0,.75);padding:8px 12px;border-radius:10px;font-size:13px;color:#ffd27a}
+
+#bar{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(transparent,rgba(0,0,0,.92) 35%);padding:40px 12px max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;transition:opacity .25s}
+#bar.faded{opacity:0;pointer-events:none}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center}
+.big{font-size:18px;padding:12px 22px}
+#dl{display:block;text-align:center;color:var(--ok);font-size:14px}
+.chip{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mut);background:rgba(22,22,29,.9);border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+.chip input[type=range]{width:110px}
+input[type=range],input[type=checkbox],input[type=color]{accent-color:var(--acc)}
+input[type=color]{width:38px;height:28px;border:0;background:none;padding:0}
+
+/* settings sheet */
+#sheetbg{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10;display:flex;align-items:flex-end;justify-content:center}
+#sheet{background:var(--panel);border:1px solid var(--line);border-radius:16px 16px 0 0;width:100%;max-width:640px;max-height:88vh;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+#sheet h2{font-size:17px;display:flex;justify-content:space-between;align-items:center}
+#preview{border-radius:12px;padding:14px;min-height:92px;background:var(--stagebg,#000);color:var(--tcolor,#fff);font-family:var(--font);font-weight:var(--weight,700);line-height:var(--lh,1.45);text-align:var(--align,left);overflow:hidden}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.field{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut)}
+.field input[type=range]{width:100%}
+.field.full{grid-column:1/-1}
+.field b{color:var(--fg);font-weight:600}
+.check{display:flex;align-items:center;gap:8px;font-size:14px}
+@media(max-width:480px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<section id="editor">
+  <h1>🎬 Teleprompter</h1>
+  <div class="row">
+    <select id="scriptSel" class="grow"></select>
+    <button id="btnNew">＋ Novo</button>
+    <button id="btnDup">Duplicar</button>
+    <button id="btnDel">Excluir</button>
+  </div>
+  <input type="text" id="title" placeholder="Título do roteiro">
+  <textarea id="script" placeholder="Cole ou escreva seu roteiro aqui…" spellcheck="false"></textarea>
+  <div class="row">
+    <button id="btnPaste">📋 Colar</button>
+    <button id="btnClear">Limpar</button>
+    <button id="btnOcr" title="Escolha um print/foto (ou cole com Ctrl+V, ou arraste) e o texto é extraído para o roteiro">🖼 Print → texto</button>
+    <input type="file" id="ocrFile" accept="image/*" multiple class="hidden">
+    <button id="btnPause" title="Insere [pausa 3]: a rolagem para 3 segundos nesse ponto">⏸ Inserir pausa</button>
+    <span id="wc" class="hint grow"></span>
+  </div>
+  <div class="row">
+    <button id="btnSettingsE">⚙ Fonte, cores e velocidade</button>
+    <span class="grow"></span>
+    <button id="btnNoCam">Só ler</button>
+    <button id="btnStart" class="primary big">Abrir câmera e começar</button>
+  </div>
+  <p id="ocrStatus" class="hint hidden" style="color:var(--ok)"></p>
+  <p class="hint">O texto aparece só para você, não vai para o vídeo. Escreva <b>[pausa 3]</b> em qualquer ponto para a rolagem esperar 3 segundos.</p>
+</section>
+
+<section id="stage" class="hidden">
+  <div id="camwrap"><video id="cam" playsinline muted autoplay></video></div>
+  <div id="view"><div id="text"></div></div>
+  <div id="line"></div>
+  <div id="progress"></div>
+  <div id="count" class="hidden"></div>
+  <div id="msg" class="hidden"></div>
+  <div id="recbadge" class="hidden"><i></i><span id="timer">00:00</span></div>
+
+  <div id="bar">
+    <a id="dl" class="hidden">⬇ Baixar gravação</a>
+    <div class="ctl">
+      <button id="btnBack">✎ Roteiro</button>
+      <button id="btnRestart" title="Voltar ao início">⏮</button>
+      <button id="btnPlay" class="big">▶ Rolar</button>
+      <button id="btnRec" class="rec big">● Gravar</button>
+      <button id="btnFlip" title="Alternar câmera">🔄</button>
+    </div>
+    <div class="ctl">
+      <label class="chip">Velocidade <input data-s="speed" type="range" min="10" max="300" step="5"></label>
+      <label class="chip">Fonte <input data-s="size" type="range" min="20" max="140"></label>
+      <button id="btnSettingsS">⚙ Ajustes</button>
+    </div>
+  </div>
+</section>
+
+<div id="sheetbg" class="hidden">
+  <div id="sheet">
+    <h2>Fonte, cores e velocidade <button id="btnClose">Fechar</button></h2>
+    <div id="preview">Olá! Assim vai ficar o seu texto na tela.</div>
+    <div class="grid">
+      <label class="field full">Velocidade de rolagem: <b><span id="v_speed"></span></b>
+        <input data-s="speed" type="range" min="10" max="300" step="5"></label>
+      <label class="field full">Tamanho da fonte: <b><span id="v_size"></span></b>
+        <input data-s="size" type="range" min="20" max="140"></label>
+      <label class="field">Estilo da fonte
+        <select data-s="font">
+          <option value="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">Padrão (sem serifa)</option>
+          <option value="Arial,Helvetica,sans-serif">Arial</option>
+          <option value="Verdana,Geneva,sans-serif">Verdana</option>
+          <option value="Georgia,'Times New Roman',serif">Georgia (serifada)</option>
+          <option value="'Trebuchet MS',sans-serif">Trebuchet</option>
+          <option value="Impact,'Arial Black',sans-serif">Impact</option>
+          <option value="'Courier New',monospace">Courier (monoespaçada)</option>
+        </select></label>
+      <label class="field">Peso
+        <select data-s="weight"><option value="400">Normal</option><option value="600">Seminegrito</option><option value="700">Negrito</option><option value="900">Extranegrito</option></select></label>
+      <label class="field">Alinhamento
+        <select data-s="align"><option value="left">Esquerda</option><option value="center">Centro</option><option value="right">Direita</option></select></label>
+      <label class="field">Espaçamento entre linhas: <b><span id="v_lh"></span></b>
+        <input data-s="lh" type="range" min="1.1" max="2.4" step="0.05"></label>
+      <label class="field">Cor do texto <input data-s="color" type="color"></label>
+      <label class="field">Cor de fundo <input data-s="bg" type="color"></label>
+      <label class="field">Margem lateral: <b><span id="v_side"></span></b>
+        <input data-s="side" type="range" min="0" max="25"></label>
+      <label class="field">Câmera ao fundo: <b><span id="v_camop"></span></b>
+        <input data-s="camop" type="range" min="0" max="100"></label>
+      <label class="field">Formato do vídeo
+        <select data-s="fmt"><option value="auto">Automático</option><option value="vert">Vertical 9:16 (Reels/TikTok)</option><option value="horiz">Horizontal 16:9</option></select></label>
+      <label class="field">Contagem antes de gravar
+        <select data-s="cd"><option value="0">Sem contagem</option><option value="3">3 s</option><option value="5">5 s</option><option value="10">10 s</option></select></label>
+      <label class="check full field"><span class="check"><input data-s="mirror" type="checkbox"> Espelhar texto (para refletor de vidro)</span></label>
+      <label class="check full field"><span class="check"><input data-s="voice" type="checkbox"> Seguir minha voz (a rolagem acompanha o que você fala; só Chrome/Edge/Safari)</span></label>
+    </div>
+    <button id="btnReset">Restaurar padrões</button>
+  </div>
+</div>
+
+<script>
+const $=i=>document.getElementById(i);
+const store={get(k,d){try{const v=localStorage.getItem('tp_'+k);return v===null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('tp_'+k,JSON.stringify(v))}catch{}}};
+
+/* ================= roteiros ================= */
+const SAMPLE=`Olá, pessoal! Hoje eu vou mostrar como gravar vídeos olhando direto para a câmera, sem decorar nada.\n\n[pausa 2]\n\nEste texto rola sozinho na tela, na velocidade que você escolher.\n\nVocê só precisa ler com calma, olhar para a lente e deixar a mágica acontecer.\n\nO texto aparece só para você, ele não vai para o vídeo gravado.\n\nSe gostou, deixa o like e me segue para mais dicas!`;
+const uid=()=>Math.random().toString(36).slice(2,9);
+let scripts=store.get('scripts',null);
+if(!scripts){scripts=[{id:uid(),title:'Meu primeiro roteiro',text:store.get('script',SAMPLE)}];}
+let curId=store.get('cur',scripts[0].id);
+if(!scripts.find(s=>s.id===curId))curId=scripts[0].id;
+const cur=()=>scripts.find(s=>s.id===curId);
+const save=()=>{store.set('scripts',scripts);store.set('cur',curId)};
+
+const scriptEl=$('script'),titleEl=$('title'),sel=$('scriptSel');
+function renderList(){
+  sel.innerHTML='';
+  scripts.forEach(s=>{const o=document.createElement('option');o.value=s.id;o.textContent=s.title||'(sem título)';sel.appendChild(o)});
+  sel.value=curId;
+}
+function loadCur(){scriptEl.value=cur().text;titleEl.value=cur().title;updCount();renderList()}
+function updCount(){
+  const t=scriptEl.value.replace(/\[pausa[^\]]*\]/gi,' ');
+  const w=(t.match(/\S+/g)||[]).length;
+  $('wc').textContent=`${w} palavras · ≈ ${Math.max(1,Math.round(w/150))} min de fala`;
+}
+scriptEl.addEventListener('input',()=>{cur().text=scriptEl.value;updCount();save()});
+titleEl.addEventListener('input',()=>{cur().title=titleEl.value;renderList();save()});
+sel.onchange=()=>{curId=sel.value;save();loadCur()};
+$('btnNew').onclick=()=>{const s={id:uid(),title:'Novo roteiro',text:''};scripts.push(s);curId=s.id;save();loadCur();titleEl.select()};
+$('btnDup').onclick=()=>{const s={id:uid(),title:(cur().title||'Roteiro')+' (cópia)',text:cur().text};scripts.push(s);curId=s.id;save();loadCur()};
+$('btnDel').onclick=()=>{
+  if(!confirm('Excluir o roteiro "'+(cur().title||'sem título')+'"?'))return;
+  scripts=scripts.filter(s=>s.id!==curId);
+  if(!scripts.length)scripts.push({id:uid(),title:'Novo roteiro',text:''});
+  curId=scripts[0].id;save();loadCur();
+};
+$('btnClear').onclick=()=>{scriptEl.value='';cur().text='';updCount();save();scriptEl.focus()};
+function insertAtCursor(t){
+  const a=scriptEl.selectionStart,b=scriptEl.selectionEnd;
+  scriptEl.value=scriptEl.value.slice(0,a)+t+scriptEl.value.slice(b);
+  scriptEl.selectionStart=scriptEl.selectionEnd=a+t.length;
+  scriptEl.dispatchEvent(new Event('input'));scriptEl.focus();
+}
+$('btnPaste').onclick=async()=>{
+  try{const t=await navigator.clipboard.readText();if(!t)throw 0;insertAtCursor(t)}
+  catch{scriptEl.focus();alert('Não consegui ler a área de transferência. Clique no texto e use Ctrl+V (ou segure e toque em Colar no celular).')}
+};
+$('btnPause').onclick=()=>insertAtCursor('\n[pausa 3]\n');
+
+/* ================= print -> texto (OCR) ================= */
+let ocrBusy=false,tessP=null;
+function loadTess(){
+  if(window.Tesseract)return Promise.resolve();
+  return tessP||(tessP=new Promise((res,rej)=>{
+    const sc=document.createElement('script');
+    sc.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    sc.onload=res;sc.onerror=()=>{tessP=null;rej(new Error('offline'))};
+    document.head.appendChild(sc);
+  }));
+}
+const ocrMsg=(t,err)=>{const e=$('ocrStatus');e.textContent=t||'';e.style.color=err?'#ff8a8a':'var(--ok)';e.classList.toggle('hidden',!t)};
+function cleanOcr(t){
+  return t.replace(/\r/g,'').replace(/-\n(?=\p{Ll})/gu,'')      // palavra hifenizada na quebra
+    .replace(/([^\n])\n(?!\n)/g,'$1 ')                          // quebra simples vira espaço
+    .replace(/[ \t]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();
+}
+async function runOcr(files){
+  files=[...files].filter(f=>f.type.startsWith('image/'));
+  if(!files.length||ocrBusy)return;
+  ocrBusy=true;$('btnOcr').disabled=true;
+  try{
+    ocrMsg('Carregando reconhecimento de texto… (na 1ª vez baixa o idioma, precisa de internet)');
+    await loadTess();
+    const out=[];
+    for(let i=0;i<files.length;i++){
+      const tag=files.length>1?` (imagem ${i+1}/${files.length})`:'';
+      const r=await Tesseract.recognize(files[i],'por',{logger:m=>{
+        if(m.status)ocrMsg(`Lendo print${tag}: ${m.status==='recognizing text'?'reconhecendo':'preparando'} ${Math.round((m.progress||0)*100)}%`)}});
+      out.push(cleanOcr(r.data.text));
+    }
+    const txt=out.filter(Boolean).join('\n\n');
+    if(!txt){ocrMsg('Não encontrei texto nessa imagem. Tente um print mais nítido e ampliado.',true)}
+    else{insertAtCursor((scriptEl.value&&!/\n$/.test(scriptEl.value.slice(0,scriptEl.selectionStart))?'\n\n':'')+txt);
+      ocrMsg('✓ Texto extraído e adicionado ao roteiro. Revise e corrija se precisar.')}
+  }catch(e){ocrMsg('Falhou: '+(e.message==='offline'?'sem internet para baixar o reconhecimento de texto.':(e.message||e)),true)}
+  ocrBusy=false;$('btnOcr').disabled=false;
+}
+$('btnOcr').onclick=()=>$('ocrFile').click();
+$('ocrFile').onchange=e=>{runOcr(e.target.files);e.target.value=''};
+scriptEl.addEventListener('paste',e=>{
+  const imgs=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'));
+  if(imgs.length){e.preventDefault();runOcr(imgs)}
+});
+['dragover','drop'].forEach(ev=>scriptEl.addEventListener(ev,e=>{
+  if(![...(e.dataTransfer?.types||[])].includes('Files'))return;
+  e.preventDefault();if(ev==='drop')runOcr(e.dataTransfer.files);
+}));
+loadCur();
+
+/* ================= configurações ================= */
+const DEF={speed:70,size:52,font:"system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",weight:'700',align:'left',lh:1.45,color:'#ffffff',bg:'#000000',side:8,camop:35,fmt:'auto',cd:'3',mirror:false,voice:false};
+const S=Object.assign({},DEF,store.get('settings',{}));
+const fmtV={speed:v=>v+' px/s',size:v=>v+' px',lh:v=>(+v).toFixed(2),side:v=>v+'%',camop:v=>v+'%'};
+function syncInputs(){
+  document.querySelectorAll('[data-s]').forEach(el=>{
+    const v=S[el.dataset.s];
+    if(el.type==='checkbox')el.checked=!!v;else el.value=v;
+  });
+  for(const k in fmtV){const e=$('v_'+k);if(e)e.textContent=fmtV[k](S[k])}
+}
+document.querySelectorAll('[data-s]').forEach(el=>{
+  const ev=(el.tagName==='SELECT'||el.type==='checkbox')?'change':'input';
+  el.addEventListener(ev,()=>{
+    const k=el.dataset.s;
+    S[k]=el.type==='checkbox'?el.checked:(el.type==='range'?+el.value:el.value);
+    store.set('settings',S);syncInputs();apply();
+    if(k==='voice')S.voice?startVoice():stopVoice();
+    if(k==='fmt'&&stream)openCam();
+  });
+});
+$('btnReset').onclick=()=>{Object.assign(S,DEF);store.set('settings',S);syncInputs();apply()};
+const openSheet=()=>{$('sheetbg').classList.remove('hidden');apply()};
+$('btnSettingsE').onclick=$('btnSettingsS').onclick=openSheet;
+$('btnClose').onclick=()=>$('sheetbg').classList.add('hidden');
+$('sheetbg').addEventListener('pointerdown',e=>{if(e.target.id==='sheetbg')$('sheetbg').classList.add('hidden')});
+
+/* ================= texto na tela ================= */
+const text=$('text'),view=$('view');
+let words=[],pauses=[];
+const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+function build(){
+  text.textContent='';words=[];pauses=[];
+  const src=scriptEl.value.trim()||'(roteiro vazio)';
+  const re=/\[pausa(?:\s+(\d+(?:[.,]\d+)?))?\]/gi;
+  let last=0,m;
+  const addText=t=>{
+    for(const part of t.match(/\S+|\s+/g)||[]){
+      if(/^\s/.test(part)){text.appendChild(document.createTextNode(part));continue}
+      const sp=document.createElement('span');sp.textContent=part;text.appendChild(sp);
+      const n=norm(part);if(n)words.push({el:sp,n});
+    }
+  };
+  while((m=re.exec(src))){
+    addText(src.slice(last,m.index));
+    const sec=m[1]?parseFloat(m[1].replace(',','.')):2;
+    const sp=document.createElement('span');sp.className='pause';sp.textContent='⏸ pausa '+sec+'s';
+    text.appendChild(sp);pauses.push({el:sp,sec,done:false});
+    last=re.lastIndex;
+  }
+  addText(src.slice(last));
+}
+function apply(){
+  const r=document.documentElement.style;
+  r.setProperty('--font',S.font);r.setProperty('--weight',S.weight);r.setProperty('--align',S.align);
+  r.setProperty('--lh',S.lh);r.setProperty('--tcolor',S.color);r.setProperty('--stagebg',S.bg);
+  r.setProperty('--side',S.side+'%');r.setProperty('--camop',S.camop/100);
+  text.style.fontSize=S.size+'px';$('preview').style.fontSize=Math.min(S.size,60)+'px';
+  $('camwrap').classList.toggle('vert',S.fmt==='vert');
+  if(!$('stage').classList.contains('hidden')){measure();draw()}
+}
+
+/* ================= rolagem ================= */
+let pos=0,max=0,playing=false,last=0,topPad=0,target=0,pauseUntil=0,curPause=null;
+function measure(){
+  topPad=view.clientHeight*0.38;
+  max=Math.max(0,text.scrollHeight-text.clientHeight*0+0);
+  pauses.forEach(p=>p.y=p.el.offsetTop);
+  words.forEach(w=>w.y=w.el.offsetTop);
+  pos=Math.min(pos,max);
+}
+function draw(){
+  const m=S.mirror?' scaleX(-1)':'';
+  text.style.transform=`translate3d(0,${topPad-pos}px,0)${m}`;
+  $('progress').style.width=(max?pos/max*100:0)+'%';
+}
+function resetPauses(){pauses.forEach(p=>p.done=p.y<pos-2);}
+function tick(t){
+  if(!playing)return;
+  const dt=Math.min(.1,(t-last)/1000);last=t;
+  if(curPause){
+    const left=(pauseUntil-t)/1000;
+    curPause.el.textContent='⏸ pausa '+Math.max(0,Math.ceil(left))+'s';
+    if(left<=0){curPause.el.textContent='⏸ pausa '+curPause.sec+'s';curPause.el.classList.remove('now');curPause=null}
+  }else{
+    if(S.voice&&recog){pos+=(target-pos)*Math.min(1,dt*3)}
+    else pos+=S.speed*dt;
+    const p=pauses.find(p=>!p.done&&pos>=p.y-2);
+    if(p){p.done=true;curPause=p;pauseUntil=t+p.sec*1000;p.el.classList.add('now');pos=Math.max(pos,p.y)}
+  }
+  if(pos>=max&&!curPause){pos=max;setPlaying(false)}
+  draw();requestAnimationFrame(tick);
+}
+function setPlaying(p){
+  playing=p;$('btnPlay').textContent=p?'⏸ Pausar':'▶ Rolar';
+  if(p){last=performance.now();requestAnimationFrame(tick);scheduleFade()}else showBar();
+}
+function seek(d){pos=Math.max(0,Math.min(max,pos+d));target=pos;resetPauses();draw()}
+addEventListener('resize',()=>{measure();draw()});
+
+let fadeT;const bar=$('bar');
+function showBar(){bar.classList.remove('faded');clearTimeout(fadeT)}
+function scheduleFade(){clearTimeout(fadeT);if(playing)fadeT=setTimeout(()=>bar.classList.add('faded'),3500)}
+$('stage').addEventListener('pointerdown',e=>{if(!bar.contains(e.target)){bar.classList.contains('faded')?(showBar(),scheduleFade()):(playing&&bar.classList.add('faded'))}else scheduleFade()});
+$('stage').addEventListener('pointermove',()=>{if(bar.classList.contains('faded')){showBar();scheduleFade()}});
+view.addEventListener('wheel',e=>{e.preventDefault();seek(e.deltaY)},{passive:false});
+
+/* ================= seguir a voz ================= */
+let recog=null,wordIdx=0;
+function startVoice(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){msg('Seu navegador não suporta seguir a voz. Use Chrome, Edge ou Safari.');S.voice=false;syncInputs();return}
+  if($('stage').classList.contains('hidden'))return;
+  stopVoice();
+  const r=new SR();r.lang='pt-BR';r.continuous=true;r.interimResults=true;
+  r.onresult=e=>{
+    const res=e.results[e.results.length-1];
+    const heard=res[0].transcript.split(/\s+/).map(norm).filter(Boolean);
+    if(!heard.length)return;
+    for(const n of [Math.min(3,heard.length),2,1]){
+      if(n<1||heard.length<n)continue;
+      const seq=heard.slice(-n);
+      for(let i=Math.max(0,wordIdx-4);i<Math.min(words.length,wordIdx+60);i++){
+        if(seq.every((w,j)=>words[i+j]&&words[i+j].n===w)){
+          wordIdx=i+n-1;target=Math.max(0,(words[i].y||0)-6);return;
+        }
+      }
+    }
+  };
+  r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){msg('Permissão de microfone negada para seguir a voz.');S.voice=false;syncInputs();recog=null}};
+  r.onend=()=>{if(recog===r&&S.voice){try{r.start()}catch{}}};
+  try{r.start();recog=r;msg('')}catch{}
+}
+function stopVoice(){if(recog){const r=recog;recog=null;try{r.stop()}catch{}}}
+
+/* ================= câmera e gravação ================= */
+let stream=null,facing='user',rec=null,chunks=[],recStart=0,timerI,dlUrl=null;
+function msg(t){const m=$('msg');m.textContent=t||'';m.classList.toggle('hidden',!t)}
+async function openCam(){
+  stopCam();
+  const v={facingMode:facing};
+  if(S.fmt==='vert'){v.width={ideal:1080};v.height={ideal:1920};v.aspectRatio={ideal:9/16}}
+  else{v.width={ideal:1920};v.height={ideal:1080};if(S.fmt==='horiz')v.aspectRatio={ideal:16/9}}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:v,audio:true});
+    const el=$('cam');el.srcObject=stream;el.classList.toggle('back',facing==='environment');msg('');return true;
+  }catch(err){
+    stream=null;
+    msg('Câmera indisponível ('+(err&&err.name||'erro')+'). Dá para usar como leitor, mas não gravar. Abra o arquivo direto no navegador e permita câmera e microfone.');
+    return false;
+  }
+}
+function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('cam').srcObject=null}
+function pickMime(){
+  const c=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  return c.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
+}
+const fmtDur=ms=>{const t=Math.round(ms/1000);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+let fixP=null;
+function loadFixDur(){
+  if(window.ysFixWebmDuration)return Promise.resolve();
+  return fixP||(fixP=new Promise((res,rej)=>{const sc=document.createElement('script');
+    sc.src='https://cdn.jsdelivr.net/npm/fix-webm-duration@1.0.5/fix-webm-duration.js';
+    sc.onload=()=>window.ysFixWebmDuration?res():rej();sc.onerror=()=>{fixP=null;rej()};document.head.appendChild(sc)}));
+}
+function startRec(){
+  if(!stream){msg('Sem câmera: não dá para gravar.');return}
+  chunks=[];const mime=pickMime();
+  try{rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:8e6}:undefined)}catch(e){msg('Gravação não suportada neste navegador.');return}
+  rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  rec.onstop=async()=>{
+    const type=rec.mimeType||'video/webm';let blob=new Blob(chunks,{type});
+    const dur=Date.now()-recStart;
+    const a=$('dl');a.textContent='Finalizando vídeo…';a.removeAttribute('href');a.classList.remove('hidden');
+    if(!type.includes('mp4')){ // WebM do navegador sai sem duração: alguns players mostram só alguns segundos
+      try{await loadFixDur();blob=await new Promise(res=>window.ysFixWebmDuration(blob,dur,res))}catch(e){}
+    }
+    if(dlUrl)URL.revokeObjectURL(dlUrl);dlUrl=URL.createObjectURL(blob);
+    a.href=dlUrl;a.download='gravacao-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+(type.includes('mp4')?'.mp4':'.webm');
+    a.textContent='⬇ Baixar gravação ('+fmtDur(dur)+', '+(blob.size/1048576).toFixed(1)+' MB)';
+  };
+  rec.start(1000);recStart=Date.now();
+  $('recbadge').classList.remove('hidden');$('dl').classList.add('hidden');
+  $('btnRec').classList.add('on');$('btnRec').textContent='■ Parar';
+  timerI=setInterval(()=>{const s=Math.floor((Date.now()-recStart)/1000);$('timer').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},250);
+}
+function stopRec(){
+  if(rec&&rec.state!=='inactive')rec.stop();
+  clearInterval(timerI);$('recbadge').classList.add('hidden');
+  $('btnRec').classList.remove('on');$('btnRec').textContent='● Gravar';
+}
+const isRec=()=>rec&&rec.state==='recording';
+let cdBusy=false;
+async function countdown(n){
+  cdBusy=true;const c=$('count');c.classList.remove('hidden');
+  for(let i=n;i>0;i--){c.textContent=i;await new Promise(r=>setTimeout(r,1000))}
+  c.classList.add('hidden');cdBusy=false;
+}
+async function toggleRec(){
+  if(cdBusy)return;
+  if(isRec()){stopRec();setPlaying(false);return}
+  if(!stream){msg('Sem câmera: não dá para gravar.');return}
+  if(+S.cd>0)await countdown(+S.cd);
+  startRec();setPlaying(true);
+}
+
+/* ================= navegação ================= */
+function enterStage(){
+  build();
+  $('editor').classList.add('hidden');$('stage').classList.remove('hidden');
+  pos=0;target=0;wordIdx=0;curPause=null;apply();measure();resetPauses();draw();
+  if(S.voice)startVoice();
+}
+$('btnStart').onclick=async()=>{enterStage();await openCam()};
+$('btnNoCam').onclick=()=>{enterStage();msg('')};
+$('btnBack').onclick=()=>{setPlaying(false);stopVoice();if(isRec())stopRec();stopCam();$('stage').classList.add('hidden');$('editor').classList.remove('hidden')};
+$('btnRestart').onclick=()=>{pos=0;target=0;wordIdx=0;curPause=null;pauses.forEach(p=>{p.done=false;p.el.classList.remove('now')});draw()};
+$('btnPlay').onclick=()=>setPlaying(!playing);
+$('btnRec').onclick=toggleRec;
+$('btnFlip').onclick=async()=>{if(isRec())return;facing=facing==='user'?'environment':'user';await openCam()};
+
+addEventListener('keydown',e=>{
+  if($('stage').classList.contains('hidden')||!$('sheetbg').classList.contains('hidden'))return;
+  if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+  const k=e.key,setSpeed=d=>{S.speed=Math.max(10,Math.min(300,S.speed+d));store.set('settings',S);syncInputs()};
+  if(k===' '){e.preventDefault();setPlaying(!playing)}
+  else if(k==='ArrowUp'){e.preventDefault();seek(-80)}
+  else if(k==='ArrowDown'){e.preventDefault();seek(80)}
+  else if(k==='ArrowRight'||k==='+')setSpeed(10);
+  else if(k==='ArrowLeft'||k==='-')setSpeed(-10);
+  else if(k==='r'||k==='R')toggleRec();
+  else if(k==='Home')$('btnRestart').click();
+  if(playing)scheduleFade();
+});
+
+syncInputs();apply();
+</script>
+</body>
+</html>
